@@ -14,7 +14,11 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       actions: read
+      checks: read
       contents: read
+      id-token: write
+      issues: read
+      pull-requests: read
       security-events: write
     steps:
       - name: Check out

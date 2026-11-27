@@ -1,6 +1,6 @@
 # pywebhookcage
 
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/draarivpatel-ui/pywebhookcage/badge)](https://securityscorecards.dev/viewer/?uri=github.com/draarivpatel-ui/pywebhookcage)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/draarivpatel-ui/pywebhookcage/badge)](https://scorecard.dev/viewer/?uri=github.com/draarivpatel-ui/pywebhookcage)
 
 Zero-dependency webhook signature verification, signing, replay defense, and SSRF-safe outbound URL validation for Python 3.9 and newer.
 
