@@ -1,0 +1,8 @@
+include README.md
+include LICENSE
+include CHANGELOG.md
+include SECURITY.md
+include CONTRIBUTING.md
+recursive-include src/pywebhookcage *.py py.typed
+recursive-include tests *.py
+recursive-include examples *.py
