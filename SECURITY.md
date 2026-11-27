@@ -6,7 +6,7 @@ The latest release on the `main` branch is supported. Older releases receive fix
 
 ## Reporting a vulnerability
 
-Do not open a public issue for a vulnerability. Use GitHub Security Advisories on the repository and include:
+Do not open a public issue for a vulnerability. Use the GitHub Security Advisories form at <https://github.com/draarivpatel-ui/pywebhookcage/security/advisories/new> and include:
 
 - the affected version and commit;
 - a minimal proof of concept;
