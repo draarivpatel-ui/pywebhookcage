@@ -5,6 +5,7 @@ import base64
 import unittest
 
 from pywebhookcage import (
+    MAX_BODY_BYTES,
     ReplayProtector,
     sign_github,
     sign_slack,
@@ -487,6 +488,61 @@ class TestProviderBehavior(unittest.TestCase):
 
     def test_sign_standard_requires_id(self):
         expect_error(self, lambda: sign_standard_webhooks(b"{}", synthetic_standard_secret(240), ""), "invalid_webhook_id")
+
+    def test_standard_webhook_id_rejects_full_stop_delimiter(self):
+        for webhook_id in ("a.1", "msg.part", "."):
+            expect_error(self, lambda: validate_webhook_id(webhook_id), "invalid_webhook_id")
+            expect_error(
+                self,
+                lambda: sign_standard_webhooks(b"{}", synthetic_standard_secret(241), webhook_id, timestamp=1000),
+                "invalid_webhook_id",
+            )
+
+    def test_stripe_replay_key_excludes_unauthenticated_extra_candidates(self):
+        body = b"stripe-replay"
+        secret = _secret(6)
+        header = sign_stripe(body, secret, timestamp=1000)
+        replay = ReplayProtector(clock=lambda: 1000.0)
+        verify_stripe(body, header, secret, now=1000, replay_protector=replay)
+        mutated = header + ",v1=" + "aa" * 32
+        expect_error(
+            self,
+            lambda: verify_stripe(body, mutated, secret, now=1000, replay_protector=replay),
+            "replay",
+        )
+
+    def test_standard_replay_key_excludes_unauthenticated_extra_candidates(self):
+        body = b"standard-replay"
+        secret = synthetic_standard_secret(242)
+        headers = sign_standard_webhooks(body, secret, "msg_replay", timestamp=1000)
+        replay = ReplayProtector(clock=lambda: 1000.0)
+        verify_standard_webhooks(body, headers, secret, now=1000, replay_protector=replay)
+        mutated = dict(headers)
+        mutated["webhook-signature"] = "v1," + base64.b64encode(bytes(32)).decode("ascii") + " " + headers["webhook-signature"]
+        expect_error(
+            self,
+            lambda: verify_standard_webhooks(body, mutated, secret, now=1000, replay_protector=replay),
+            "replay",
+        )
+
+    def test_body_size_is_bounded_at_one_mebibyte(self):
+        boundary = b"x" * MAX_BODY_BYTES
+        self.assertTrue(sign_github(boundary, _secret(7)).startswith("sha256="))
+        too_large = b"x" * (MAX_BODY_BYTES + 1)
+        expect_error(self, lambda: sign_github(too_large, _secret(7)), "body_too_large")
+        expect_error(
+            self,
+            lambda: verify_github(too_large, "sha256=" + "ab" * 32, _secret(7)),
+            "body_too_large",
+        )
+
+    def test_stripe_signature_header_length_is_bounded(self):
+        header = "t=1000,v1=" + "ab" * 32 + ",v0=" + "x" * 4096
+        expect_error(
+            self,
+            lambda: verify_stripe(b"body", header, _secret(8), now=1000),
+            "invalid_signature",
+        )
 
 
 if __name__ == "__main__":

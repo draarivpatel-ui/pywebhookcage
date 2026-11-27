@@ -66,6 +66,23 @@ class TestSsrfBehavior(unittest.TestCase):
         result = validate_webhook_url("https://example.com/a/b?x=1&y=%32", resolver=public_resolver)
         self.assertTrue(result.url.endswith("/a/b?x=1&y=%32"))
 
+    def test_ipv4_embedded_transition_forms_are_blocked_cross_version(self):
+        addresses = [
+            "::a9fe:a9fe",
+            "::ffff:0:169.254.169.254",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b::0808:0808",
+            "64:ff9b:1:a9fe:a9:fe00::",
+            "2606:4700::5efe:169.254.169.254",
+            "2606:4700::200:5efe:a9fe:a9fe",
+        ]
+        for address in addresses:
+            expect_error(self, lambda: validate_ip_address(address), "transitional_ip")
+
+    def test_special_registry_gaps_do_not_depend_on_stdlib_patch_level(self):
+        expect_error(self, lambda: validate_ip_address("192.0.0.8"), "non_global_ip")
+        expect_error(self, lambda: validate_ip_address("3fff::1"), "non_global_ip")
+
 
 VALID_HOSTNAMES = [
     "example.com", "a.example.com", "deep.api.example.com", "x-y.example.net",

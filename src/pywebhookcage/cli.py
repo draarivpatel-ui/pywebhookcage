@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .encoding import MAX_BODY_BYTES
 from .errors import WebhookCageError
 from .providers import (
     sign_github,
@@ -24,8 +25,13 @@ from .verifier import normalize_provider
 
 def _read_body(path_text: str) -> bytes:
     if path_text == "-":
-        return sys.stdin.buffer.read()
-    return Path(path_text).read_bytes()
+        data = sys.stdin.buffer.read(MAX_BODY_BYTES + 1)
+    else:
+        with Path(path_text).open("rb") as handle:
+            data = handle.read(MAX_BODY_BYTES + 1)
+    if len(data) > MAX_BODY_BYTES:
+        raise WebhookCageError("body_too_large", "webhook body exceeds the maximum size")
+    return data
 
 
 def _read_secret(path_text: str) -> bytes:

@@ -14,6 +14,7 @@ BytesLike = Union[bytes, bytearray, memoryview]
 _HEX_RE = re.compile(r"\A[0-9a-fA-F]+\Z")
 _B64_RE = re.compile(r"\A[A-Za-z0-9+/]*(?:==|=)?\Z")
 MAX_SECRET_BYTES = 4096
+MAX_BODY_BYTES = 1024 * 1024
 
 
 def require_bytes(value: object, field: str = "body") -> bytes:
@@ -65,6 +66,11 @@ def decode_hex(value: object, field: str = "signature", expected_length: int = N
         raise WebhookCageError("invalid_encoding", "%s must be non-empty hexadecimal text" % field)
     if len(value) % 2:
         raise WebhookCageError("invalid_encoding", "%s must have an even number of hex digits" % field)
+    if expected_length is not None and len(value) != expected_length * 2:
+        raise WebhookCageError(
+            "invalid_encoding",
+            "%s must decode to exactly %d bytes" % (field, expected_length),
+        )
     if not _HEX_RE.match(value):
         raise WebhookCageError("invalid_encoding", "%s contains non-hexadecimal characters" % field)
     try:
@@ -95,6 +101,11 @@ def decode_base64(value: object, field: str = "signature", expected_length: int 
     """
     if not isinstance(value, str) or not value:
         raise WebhookCageError("invalid_encoding", "%s must be non-empty base64 text" % field)
+    if expected_length is not None and len(value) != ((expected_length + 2) // 3) * 4:
+        raise WebhookCageError(
+            "invalid_encoding",
+            "%s must decode to exactly %d bytes" % (field, expected_length),
+        )
     if not value.isascii() or not _B64_RE.match(value):
         raise WebhookCageError("invalid_encoding", "%s contains non-canonical base64 characters" % field)
     if len(value) % 4 != 0:

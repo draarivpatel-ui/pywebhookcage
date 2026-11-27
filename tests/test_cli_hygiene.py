@@ -127,6 +127,17 @@ class TestCli(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertNotIn(b"secret-not-in-output", result.stdout + result.stderr)
 
+    def test_cli_rejects_oversized_body_before_reading_it_all(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            body = root / "body.bin"
+            secret = root / "secret.txt"
+            body.write_bytes(b"x" * (1024 * 1024 + 1))
+            secret.write_bytes(b"cli-signing-secret")
+            result = run_cli(["sign", "github", "--secret-file", str(secret), "--body-file", str(body)], cwd=ROOT)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"body_too_large", result.stderr)
+
 
 class TestRepositoryHygiene(unittest.TestCase):
     def tracked_files(self):
@@ -180,10 +191,10 @@ class TestRepositoryHygiene(unittest.TestCase):
 
     def test_no_common_personal_mailbox_patterns_in_tracked_files(self):
         patterns = [
-            re.compile(rb"@" + b"gmail\.com", re.IGNORECASE),
-            re.compile(rb"@" + b"googlemail\.com", re.IGNORECASE),
-            re.compile(rb"@" + b"outlook\.com", re.IGNORECASE),
-            re.compile(rb"@" + b"hotmail\.com", re.IGNORECASE),
+            re.compile(rb"@" + rb"gmail\.com", re.IGNORECASE),
+            re.compile(rb"@" + rb"googlemail\.com", re.IGNORECASE),
+            re.compile(rb"@" + rb"outlook\.com", re.IGNORECASE),
+            re.compile(rb"@" + rb"hotmail\.com", re.IGNORECASE),
         ]
         bad = []
         for relative in self.tracked_files():

@@ -1,6 +1,7 @@
 """Zero-dependency webhook signature verification and outbound URL validation."""
 
 from .encoding import (
+    MAX_BODY_BYTES,
     ct_equal,
     decode_base64,
     decode_hex,
@@ -36,6 +37,7 @@ __all__ = [
     "__version__",
     "WebhookCageError",
     "VerificationResult",
+    "MAX_BODY_BYTES",
     "ct_equal",
     "decode_base64",
     "decode_hex",

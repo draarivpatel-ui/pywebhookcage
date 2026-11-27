@@ -35,6 +35,68 @@ _BLOCKED_SUFFIXES = (
     ".test",
     ".invalid",
 )
+_IPV4_NON_GLOBAL_NETWORKS = tuple(
+    ipaddress.IPv4Network(value)
+    for value in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "240.0.0.0/4",
+    )
+)
+_IPV4_NON_GLOBAL_EXCEPTIONS = (
+    ipaddress.IPv4Network("192.0.0.9/32"),
+    ipaddress.IPv4Network("192.0.0.10/32"),
+)
+_IPV6_NON_GLOBAL_NETWORKS = tuple(
+    ipaddress.IPv6Network(value)
+    for value in (
+        "::1/128",
+        "::/128",
+        "::ffff:0:0/96",
+        "64:ff9b:1::/48",
+        "100::/64",
+        "2001::/23",
+        "2001:db8::/32",
+        "2002::/16",
+        "3fff::/20",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
+_IPV6_NON_GLOBAL_EXCEPTIONS = tuple(
+    ipaddress.IPv6Network(value)
+    for value in (
+        "2001:1::1/128",
+        "2001:1::2/128",
+        "2001:3::/32",
+        "2001:4:112::/48",
+        "2001:20::/28",
+        "2001:30::/28",
+    )
+)
+_TRANSITIONAL_IPV6_NETWORKS = tuple(
+    ipaddress.IPv6Network(value)
+    for value in (
+        "::/96",
+        "::ffff:0:0/96",
+        "::ffff:0:0:0/96",
+        "64:ff9b::/96",
+        "64:ff9b:1::/48",
+        "2001::/32",
+        "2002::/16",
+    )
+)
+_ISATAP_INTERFACE_PREFIXES = frozenset((0x00005EFE, 0x02005EFE))
 
 
 @dataclass(frozen=True)
@@ -77,6 +139,31 @@ def _parse_ip(host: str) -> Optional[ipaddress._BaseAddress]:
         return None
 
 
+def _transitional_ipv6(ip: ipaddress.IPv6Address) -> bool:
+    if int(ip) in (0, 1):
+        return False
+    if ip.ipv4_mapped is not None or ip.sixtofour is not None or ip.teredo is not None:
+        return True
+    if any(ip in network for network in _TRANSITIONAL_IPV6_NETWORKS):
+        return True
+    interface_id = int(ip) & 0xFFFFFFFFFFFFFFFF
+    return (interface_id >> 32) in _ISATAP_INTERFACE_PREFIXES
+
+
+def _registry_exception(ip: ipaddress._BaseAddress) -> bool:
+    if isinstance(ip, ipaddress.IPv4Address):
+        return any(ip in network for network in _IPV4_NON_GLOBAL_EXCEPTIONS)
+    return any(ip in network for network in _IPV6_NON_GLOBAL_EXCEPTIONS)
+
+
+def _registry_non_global(ip: ipaddress._BaseAddress) -> bool:
+    if _registry_exception(ip):
+        return False
+    if isinstance(ip, ipaddress.IPv4Address):
+        return any(ip in network for network in _IPV4_NON_GLOBAL_NETWORKS)
+    return any(ip in network for network in _IPV6_NON_GLOBAL_NETWORKS)
+
+
 def validate_ip_address(value: object) -> ipaddress._BaseAddress:
     """Validate that an IP literal is globally routable and not transitional."""
     if isinstance(value, str):
@@ -89,9 +176,8 @@ def validate_ip_address(value: object) -> ipaddress._BaseAddress:
     else:
         raise _error("invalid_ip", "IP address must be text or an ipaddress object")
 
-    if isinstance(ip, ipaddress.IPv6Address):
-        if ip.ipv4_mapped is not None or ip.sixtofour is not None or ip.teredo is not None:
-            raise _error("transitional_ip", "IPv4-transitional IPv6 addresses are not allowed")
+    if isinstance(ip, ipaddress.IPv6Address) and _transitional_ipv6(ip):
+        raise _error("transitional_ip", "IPv4-transitional IPv6 addresses are not allowed")
     if ip.is_unspecified:
         raise _error("non_global_ip", "unspecified IP addresses are not allowed")
     if ip.is_loopback:
@@ -100,9 +186,11 @@ def validate_ip_address(value: object) -> ipaddress._BaseAddress:
         raise _error("non_global_ip", "link-local and metadata IP addresses are not allowed")
     if ip.is_multicast:
         raise _error("non_global_ip", "multicast IP addresses are not allowed")
+    if _registry_non_global(ip):
+        raise _error("non_global_ip", "IP address is not globally routable")
     if ip.is_reserved:
         raise _error("non_global_ip", "reserved IP addresses are not allowed")
-    if not ip.is_global:
+    if not ip.is_global and not _registry_exception(ip):
         raise _error("non_global_ip", "IP address is not globally routable")
     return ip
 

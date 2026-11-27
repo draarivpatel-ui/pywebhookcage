@@ -8,6 +8,7 @@ import time
 from typing import Iterable, Mapping, Optional, Sequence, Tuple
 
 from .encoding import (
+    MAX_BODY_BYTES,
     ct_equal,
     decode_base64,
     decode_hex,
@@ -22,7 +23,15 @@ from .replay import ReplayProtector
 MAX_CANDIDATE_SIGNATURES = 16
 MAX_ROTATION_KEYS = 16
 MAX_WEBHOOK_ID_LENGTH = 256
+MAX_SIGNATURE_HEADER_CHARS = 4096
 STANDARD_SECRET_PREFIX = "whsec_"
+
+
+def _bounded_body(body: object) -> bytes:
+    raw = require_bytes(body)
+    if len(raw) > MAX_BODY_BYTES:
+        raise WebhookCageError("body_too_large", "webhook body exceeds the maximum size")
+    return raw
 
 
 def _finite_time(value: object, field: str) -> float:
@@ -154,7 +163,7 @@ def _get_header(headers: Mapping[str, object], name: str, *, required: bool = Tr
 
 def sign_github(body: object, secret: object) -> str:
     """Return the GitHub ``X-Hub-Signature-256`` header value."""
-    raw = require_bytes(body)
+    raw = _bounded_body(body)
     digest = _hmac_sha256(secret_bytes(secret), raw).hex()
     return "sha256=" + digest
 
@@ -167,20 +176,22 @@ def verify_github(
     replay_protector: object = None,
 ) -> VerificationResult:
     """Verify a GitHub SHA-256 HMAC signature over exact raw bytes."""
-    raw = require_bytes(body)
+    raw = _bounded_body(body)
     if not isinstance(signature_header, str) or not signature_header.startswith("sha256="):
         raise WebhookCageError("invalid_signature", "GitHub signature must start with sha256=")
     encoded = signature_header[len("sha256="):]
     candidate = decode_hex(encoded, "GitHub signature", expected_length=32)
     secret_index = _match_candidate(raw, [candidate], secrets)
     result = _require_match(secret_index, "github", None)
-    _consume_replay(replay_protector, "github", [raw, candidate])
+    _consume_replay(replay_protector, "github", [raw])
     return result
 
 
 def _parse_stripe_header(header: object) -> Tuple[int, Sequence[bytes], str]:
     if not isinstance(header, str) or not header:
         raise WebhookCageError("invalid_signature", "Stripe signature header must be non-empty text")
+    if len(header) > MAX_SIGNATURE_HEADER_CHARS:
+        raise WebhookCageError("invalid_signature", "Stripe signature header exceeds the maximum length")
     timestamp_values = []
     signature_values = []
     for chunk in header.split(","):
@@ -207,7 +218,7 @@ def _parse_stripe_header(header: object) -> Tuple[int, Sequence[bytes], str]:
 
 def sign_stripe(body: object, secret: object, timestamp: Optional[int] = None) -> str:
     """Return a Stripe ``Stripe-Signature`` header for ``body``."""
-    raw = require_bytes(body)
+    raw = _bounded_body(body)
     ts = _timestamp_or_now(timestamp)
     payload = str(ts).encode("ascii") + b"." + raw
     digest = _hmac_sha256(secret_bytes(secret), payload).hex()
@@ -224,19 +235,19 @@ def verify_stripe(
     replay_protector: object = None,
 ) -> VerificationResult:
     """Verify a Stripe signature with timestamp window and key rotation."""
-    raw = require_bytes(body)
+    raw = _bounded_body(body)
     timestamp, candidates, timestamp_text = _parse_stripe_header(signature_header)
     _validate_window(timestamp, now, tolerance_seconds)
     payload = timestamp_text.encode("ascii") + b"." + raw
     secret_index = _match_candidate(payload, candidates, secrets)
     result = _require_match(secret_index, "stripe", timestamp)
-    _consume_replay(replay_protector, "stripe", [timestamp_text.encode("ascii"), raw] + list(candidates))
+    _consume_replay(replay_protector, "stripe", [str(timestamp).encode("ascii"), raw])
     return result
 
 
 def sign_slack(body: object, secret: object, timestamp: Optional[int] = None) -> Tuple[str, str]:
     """Return ``(timestamp, signature)`` for Slack's versioned HMAC scheme."""
-    raw = require_bytes(body)
+    raw = _bounded_body(body)
     ts = _timestamp_or_now(timestamp)
     base = b"v0:" + str(ts).encode("ascii") + b":" + raw
     digest = _hmac_sha256(secret_bytes(secret), base).hex()
@@ -254,7 +265,7 @@ def verify_slack(
     replay_protector: object = None,
 ) -> VerificationResult:
     """Verify Slack's ``v0`` signature and enforce its timestamp window."""
-    raw = require_bytes(body)
+    raw = _bounded_body(body)
     ts = parse_timestamp(timestamp, "Slack timestamp")
     _validate_window(ts, now, tolerance_seconds)
     if not isinstance(signature_header, str) or not signature_header.startswith("v0="):
@@ -263,7 +274,7 @@ def verify_slack(
     base = b"v0:" + str(ts).encode("ascii") + b":" + raw
     secret_index = _match_candidate(base, [candidate], secrets)
     result = _require_match(secret_index, "slack", ts)
-    _consume_replay(replay_protector, "slack", [str(ts).encode("ascii"), raw, candidate])
+    _consume_replay(replay_protector, "slack", [str(ts).encode("ascii"), raw])
     return result
 
 
@@ -279,6 +290,8 @@ def validate_webhook_id(webhook_id: object) -> str:
         raise WebhookCageError("invalid_webhook_id", "webhook id exceeds the maximum length")
     for char in webhook_id:
         code = ord(char)
+        if char == ".":
+            raise WebhookCageError("invalid_webhook_id", "webhook id must not contain a full-stop delimiter")
         if code < 0x21 or code == 0x7F:
             raise WebhookCageError("invalid_webhook_id", "webhook id contains whitespace or a control character")
     return webhook_id
@@ -315,7 +328,7 @@ def sign_standard_webhooks(
     timestamp: Optional[int] = None,
 ) -> dict:
     """Return the three Standard Webhooks headers for an outgoing message."""
-    raw = require_bytes(body)
+    raw = _bounded_body(body)
     message_id = validate_webhook_id(webhook_id)
     ts = _timestamp_or_now(timestamp)
     digest = _hmac_sha256(standard_secret_bytes(secret), _standard_payload(message_id, ts, raw))
@@ -329,6 +342,8 @@ def sign_standard_webhooks(
 def _parse_standard_signature_header(header: object) -> Sequence[bytes]:
     if not isinstance(header, str) or not header:
         raise WebhookCageError("invalid_signature", "webhook-signature must be non-empty text")
+    if len(header) > MAX_SIGNATURE_HEADER_CHARS:
+        raise WebhookCageError("invalid_signature", "webhook-signature exceeds the maximum length")
     chunks = header.split(" ")
     if any(not chunk for chunk in chunks):
         raise WebhookCageError("invalid_signature", "webhook-signature contains malformed spacing")
@@ -357,7 +372,7 @@ def verify_standard_webhooks(
     replay_protector: object = None,
 ) -> VerificationResult:
     """Verify Standard Webhooks headers with key rotation and non-empty ids."""
-    raw = require_bytes(body)
+    raw = _bounded_body(body)
     message_id = validate_webhook_id(_get_header(headers, "webhook-id"))
     timestamp = parse_timestamp(_get_header(headers, "webhook-timestamp"), "webhook-timestamp")
     signature_header = _get_header(headers, "webhook-signature")
@@ -369,7 +384,7 @@ def verify_standard_webhooks(
     _consume_replay(
         replay_protector,
         "standard-webhooks",
-        [message_id.encode("utf-8"), str(timestamp).encode("ascii"), raw] + list(candidates),
+        [message_id.encode("utf-8"), str(timestamp).encode("ascii"), raw],
     )
     return result
 

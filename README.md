@@ -1,8 +1,10 @@
 # pywebhookcage
 
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/draarivpatel-ui/pywebhookcage/badge)](https://securityscorecards.dev/viewer/?uri=github.com/draarivpatel-ui/pywebhookcage)
+
 Zero-dependency webhook signature verification, signing, replay defense, and SSRF-safe outbound URL validation for Python 3.9 and newer.
 
-pywebhookcage treats webhook input as hostile input. Signature verification uses the exact raw request bytes, canonical decoders, fixed-length HMAC-SHA256 comparisons through `hmac.compare_digest`, timestamp windows, bounded signature candidate counts, key rotation, and optional atomic replay consumption. The outbound URL validator rejects private, loopback, link-local, metadata, non-global, transitional, and non-canonical IP targets before a webhook is delivered.
+pywebhookcage treats webhook input as hostile input. Signature verification uses the exact raw request bytes (bounded to one mebibyte), canonical decoders, fixed-length HMAC-SHA256 comparisons through `hmac.compare_digest`, timestamp windows, bounded signature candidate counts, key rotation, and optional atomic replay consumption. Replay keys exclude unauthenticated extra signature candidates. The outbound URL validator rejects private, loopback, link-local, metadata, non-global, transitional, special-registry, and non-canonical IP targets before a webhook is delivered.
 
 ## Install
 
