@@ -1,4 +1,4 @@
-"""Bounded nonce replay protection with TTL and LRU eviction."""
+"""Bounded fail-closed nonce replay protection with TTL."""
 from __future__ import annotations
 
 import math
@@ -42,8 +42,9 @@ class ReplayProtector:
 
     ``check_and_store`` is atomic under an internal re-entrant lock. It returns
     ``True`` the first time a nonce is seen and ``False`` for a live duplicate.
-    Expired entries are purged before every decision. Once the hard cap is
-    reached, the oldest entry is evicted so memory use remains bounded.
+    Expired entries are purged before every decision. When every retained entry
+    is live and the hard cap is reached, a fresh nonce fails closed with a
+    ``replay_capacity`` error instead of evicting a live nonce.
     """
 
     def __init__(
@@ -88,7 +89,9 @@ class ReplayProtector:
         """Atomically check and consume a nonce.
 
         Returns ``True`` when the nonce is fresh. Returns ``False`` when the
-        same nonce is still inside its replay window.
+        same nonce is still inside its replay window. Raises a
+        ``replay_capacity`` error when all retained entries are live and the
+        cache has no room for a different fresh nonce.
         """
         nonce = normalize_nonce(key)
         current = self._now(now)
@@ -96,13 +99,20 @@ class ReplayProtector:
             self._purge_locked(current)
             if nonce in self._entries:
                 return False
-            while len(self._entries) >= self.max_entries:
-                self._entries.popitem(last=False)
+            if len(self._entries) >= self.max_entries:
+                raise WebhookCageError(
+                    "replay_capacity",
+                    "replay cache is at capacity with unexpired entries; rejecting fresh nonce fail-closed",
+                )
             self._entries[nonce] = current + self.ttl_seconds
             return True
 
     def require_fresh(self, key: object, now: Optional[float] = None) -> None:
-        """Consume a nonce or raise ``WebhookCageError`` with code ``replay``."""
+        """Consume a nonce or raise a typed ``WebhookCageError``.
+
+        Live duplicates raise code ``replay``. A full cache of unexpired entries
+        raises code ``replay_capacity`` before a different fresh nonce is stored.
+        """
         if not self.check_and_store(key, now=now):
             raise WebhookCageError("replay", "webhook nonce or signature was already consumed")
 

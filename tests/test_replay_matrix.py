@@ -1,4 +1,4 @@
-"""Generated replay-window, nonce, eviction, and concurrency tests."""
+"""Generated replay-window, nonce, capacity, and concurrency tests."""
 from __future__ import annotations
 
 import threading
@@ -118,11 +118,12 @@ def _make_capacity_test(capacity):
         for index in range(capacity):
             self.assertTrue(replay.check_and_store("nonce-%d" % index, now=1000))
         self.assertEqual(len(replay), capacity)
-        self.assertTrue(replay.check_and_store("overflow", now=1001))
+        expect_error(self, lambda: replay.check_and_store("overflow", now=1001), "replay_capacity")
         self.assertEqual(len(replay), capacity)
-        self.assertFalse(replay.seen("nonce-0", now=1001))
+        self.assertTrue(replay.seen("nonce-0", now=1001))
         if capacity > 1:
             self.assertTrue(replay.seen("nonce-1", now=1001))
+        self.assertFalse(replay.seen("overflow", now=1001))
     return test
 
 

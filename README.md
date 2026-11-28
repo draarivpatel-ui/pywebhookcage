@@ -90,7 +90,9 @@ replay = ReplayProtector(ttl_seconds=600, max_entries=4096)
 verify_github(raw_body, header, secret, replay_protector=replay)
 ```
 
-`ReplayProtector` is thread-safe, bounded, and atomic. The first `check_and_store` returns `True`; a live duplicate returns `False`. Expired entries are purged before every decision and the oldest entry is evicted when the hard cap is reached. Verification functions derive replay keys with length-prefix encoding, so concatenation ambiguity cannot merge distinct events.
+`ReplayProtector` is thread-safe, bounded, atomic, and fail-closed. The first `check_and_store` returns `True`; a live duplicate returns `False`. Expired entries are purged before every decision. When every retained entry is still live and `max_entries` has been reached, a different fresh nonce is rejected with the typed `replay_capacity` error instead of evicting a live nonce. Because duplicate detection happens before the capacity decision, a live replay remains rejected even when the cache is full.
+
+Verification functions consume replay capacity only after cryptographic signature validation and any provider timestamp validation have passed, so unauthenticated spam cannot fill the cache. Size `max_entries` for the peak number of distinct valid events expected inside `ttl_seconds`; once that bound is reached, new valid events are rejected until entries expire or the deployment is resized. The included protector is process-local memory. Multi-process or multi-instance deployments need a shared durable atomic replay store with the same fail-closed capacity semantics. Verification functions derive replay keys with length-prefix encoding, so concatenation ambiguity cannot merge distinct events.
 
 ## SSRF-safe outbound URL validation
 
