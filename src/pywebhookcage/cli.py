@@ -5,6 +5,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from . import __version__
 from .encoding import MAX_BODY_BYTES
@@ -98,8 +99,17 @@ def _cmd_validate_url(args) -> int:
         allowed_suffixes=args.allowed_suffix,
         resolve=not args.no_resolve,
     )
-    _json_print({"ok": True, "result": result.as_dict()})
+    _json_print({"ok": True, "result": _redacted_url_result(result.as_dict())})
     return 0
+
+
+def _redacted_url_result(data: dict) -> dict:
+    """Hide the path and query on the CLI: capability URLs carry credentials there."""
+    split = urlsplit(data["url"])
+    path = split.path if split.path in ("", "/") else "/[redacted]"
+    query = "[redacted]" if split.query else ""
+    data["url"] = urlunsplit((split.scheme, split.netloc, path or "/", query, ""))
+    return data
 
 
 def build_parser() -> argparse.ArgumentParser:

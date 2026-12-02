@@ -1,6 +1,7 @@
 """CLI behavior, packaging metadata, and repository hygiene tests."""
 from __future__ import annotations
 
+import base64
 import json
 import re
 import subprocess
@@ -109,6 +110,23 @@ class TestCli(unittest.TestCase):
         payload = json.loads(result.stdout.decode("utf-8"))
         self.assertEqual(payload["result"]["host"], "8.8.8.8")
 
+    def test_validate_url_success_hides_path_and_query(self):
+        result = run_cli([
+            "validate-url", "https://8.8.8.8/services/T0/B0/pathcanary?token=querycanary", "--no-resolve",
+        ], cwd=ROOT)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        for canary in (b"pathcanary", b"querycanary", b"services"):
+            self.assertNotIn(canary, result.stdout)
+            self.assertNotIn(canary, result.stderr)
+        payload = json.loads(result.stdout.decode("utf-8"))
+        self.assertEqual(payload["result"]["url"], "https://8.8.8.8/[redacted]?[redacted]")
+        self.assertEqual(payload["result"]["host"], "8.8.8.8")
+
+    def test_validate_url_root_path_is_kept(self):
+        result = run_cli(["validate-url", "https://8.8.8.8/", "--no-resolve"], cwd=ROOT)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        self.assertEqual(json.loads(result.stdout.decode("utf-8"))["result"]["url"], "https://8.8.8.8/")
+
     def test_validate_url_loopback_rejected(self):
         result = run_cli(["validate-url", "https://127.0.0.1/hook", "--no-resolve"], cwd=ROOT)
         self.assertEqual(result.returncode, 1)
@@ -126,6 +144,48 @@ class TestCli(unittest.TestCase):
             ], cwd=ROOT)
             self.assertEqual(result.returncode, 1)
             self.assertNotIn(b"secret-not-in-output", result.stdout + result.stderr)
+
+    def test_sign_verify_and_url_output_do_not_print_secret_material(self):
+        marker = b"unit-test-webhook-secret-material"
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            body = root / "body.bin"
+            secret = root / "secret.txt"
+            body.write_bytes(b"{}")
+            secret.write_bytes(marker)
+            signed = run_cli(["sign", "github", "--secret-file", str(secret), "--body-file", str(body)], cwd=ROOT)
+            self.assertEqual(signed.returncode, 0, signed.stderr.decode("utf-8", "replace"))
+            self.assertNotIn(marker, signed.stdout + signed.stderr)
+            signature = signed.stdout.decode("ascii").strip()
+            verified = run_cli([
+                "verify", "github", "--secret-file", str(secret), "--body-file", str(body), "--signature", signature,
+            ], cwd=ROOT)
+            self.assertEqual(verified.returncode, 0, verified.stderr.decode("utf-8", "replace"))
+            self.assertNotIn(marker, verified.stdout + verified.stderr)
+            payload = json.loads(verified.stdout.decode("utf-8"))
+            self.assertNotIn(marker.decode("ascii"), json.dumps(payload, sort_keys=True))
+            slack = run_cli(["sign", "slack", "--secret-file", str(secret), "--body-file", str(body)], cwd=ROOT)
+            self.assertEqual(slack.returncode, 0, slack.stderr.decode("utf-8", "replace"))
+            self.assertNotIn(marker, slack.stdout + slack.stderr)
+            standard_secret = root / "standard.txt"
+            standard_secret.write_bytes(b"whsec_" + base64.b64encode(marker))
+            standard = run_cli([
+                "sign", "standard-webhooks", "--secret-file", str(standard_secret), "--body-file", str(body),
+                "--webhook-id", "msg_unit",
+            ], cwd=ROOT)
+            self.assertEqual(standard.returncode, 0, standard.stderr.decode("utf-8", "replace"))
+            self.assertNotIn(marker, standard.stdout + standard.stderr)
+            self.assertNotIn(base64.b64encode(marker), standard.stdout + standard.stderr)
+            failed = run_cli([
+                "verify", "github", "--secret-file", str(secret), "--body-file", str(body), "--signature", "sha256=" + "ab" * 32,
+            ], cwd=ROOT)
+            self.assertEqual(failed.returncode, 1)
+            self.assertNotIn(marker, failed.stdout + failed.stderr)
+        rejected = run_cli([
+            "validate-url", "https://user:" + marker.decode("ascii") + "@8.8.8.8/hook", "--no-resolve",
+        ], cwd=ROOT)
+        self.assertEqual(rejected.returncode, 1)
+        self.assertNotIn(marker, rejected.stdout + rejected.stderr)
 
     def test_cli_rejects_oversized_body_before_reading_it_all(self):
         with tempfile.TemporaryDirectory() as scratch:

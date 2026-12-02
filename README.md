@@ -139,7 +139,7 @@ pywebhookcage validate-url https://hooks.example.com/incoming
 python3 -m pywebhookcage --version
 ```
 
-Secret input is read from files, not command arguments. Verification failures exit 1 with a stable error code. Input and file usage failures exit 2.
+Secret input is read from files, not command arguments. `validate-url` prints the URL with any path and query replaced by `[redacted]`, because webhook URLs often carry credentials there; the library result keeps the full URL. Verification failures exit 1 with a stable error code. Input and file usage failures exit 2.
 
 ## Examples
 
